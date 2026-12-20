@@ -1,0 +1,116 @@
+@import url("https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800;900&family=DM+Mono:wght@400;500&display=swap");
+
+:root {
+  color-scheme: dark;
+  font-family: "DM Mono", monospace;
+  background: #10151c;
+  color: #f5f7fb;
+  font-synthesis: none;
+}
+
+* { box-sizing: border-box; }
+
+html, body, #game, #viewport {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+body { background: #10151c; }
+#viewport { position: absolute; inset: 0; }
+#viewport canvas { display: block; width: 100%; height: 100%; }
+
+#hud {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: clamp(18px, 3vw, 42px);
+  pointer-events: none;
+}
+
+.top-row, .bottom-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.match-label, .opponent, .eyebrow, .controls-hint {
+  font-size: 11px;
+  letter-spacing: .14em;
+  font-weight: 500;
+}
+
+.match-label { font: 800 24px "Barlow Condensed", sans-serif; letter-spacing: .08em; }
+.match-label span { color: #f3a83b; }
+.opponent { display: grid; gap: 5px; text-align: right; }
+.opponent span { color: #75d6b3; font-size: 10px; }
+.score { display: flex; gap: 12px; align-items: center; font: 700 28px "Barlow Condensed", sans-serif; }
+.score i { color: #87909c; font-style: normal; font-size: 18px; }
+#player-score { color: #f3a83b; }
+#cpu-score { color: #fb6470; }
+
+.crosshair {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 22px;
+  height: 22px;
+  transform: translate(-50%, -50%);
+}
+.crosshair::before, .crosshair::after, .crosshair i, .crosshair b {
+  content: "";
+  position: absolute;
+  display: block;
+  background: rgba(255,255,255,.92);
+  border-radius: 2px;
+}
+.crosshair::before { width: 2px; height: 7px; top: 0; left: 10px; }
+.crosshair::after { width: 2px; height: 7px; bottom: 0; left: 10px; }
+.crosshair i { width: 7px; height: 2px; left: 0; top: 10px; }
+.crosshair b { width: 7px; height: 2px; right: 0; top: 10px; }
+
+.bottom-row { align-items: flex-end; gap: 18px; }
+.health-panel { width: 150px; }
+.eyebrow { color: #a7b0bc; font-size: 10px; }
+.health-panel strong { display: block; margin: 4px 0 7px; font: 700 30px "Barlow Condensed", sans-serif; }
+.health-track { width: 100%; height: 5px; background: rgba(255,255,255,.18); }
+.health-track span { display: block; height: 100%; width: 100%; background: #75d6b3; transition: width .15s, background .15s; }
+.controls-hint { color: rgba(255,255,255,.72); font-size: 9px; text-align: right; }
+.controls-hint span { color: #f3a83b; padding: 0 5px; }
+#message { align-self: center; color: #ffd37b; font-size: 12px; text-align: center; text-shadow: 0 2px 8px #000; }
+
+.screen {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  background: rgba(8, 12, 17, .66);
+  backdrop-filter: blur(5px);
+}
+.screen[hidden] { display: none; }
+.card { width: min(440px, calc(100vw - 40px)); padding: clamp(26px, 5vw, 48px); background: rgba(19, 26, 35, .94); border: 1px solid rgba(255,255,255,.12); box-shadow: 0 24px 90px rgba(0,0,0,.4); }
+.card h1, .card h2 { margin: 10px 0 12px; font: 900 clamp(56px, 12vw, 82px)/.79 "Barlow Condensed", sans-serif; letter-spacing: -.025em; }
+.card h1 span { color: #f3a83b; }
+.card h2 { font-size: clamp(44px, 10vw, 64px); line-height: 1; }
+.intro { color: #bac3ce; font-size: 12px; line-height: 1.7; margin: 20px 0 24px; }
+button { width: 100%; border: 0; padding: 15px 20px; background: #f3a83b; color: #111820; cursor: pointer; font: 800 15px "Barlow Condensed", sans-serif; letter-spacing: .12em; }
+button:disabled { opacity: .55; cursor: wait; }
+button:hover:not(:disabled) { background: #ffc15c; }
+.instructions { color: #929eaa; font-size: 10px; line-height: 1.7; margin: 18px 0 0; }
+.error { margin: 16px 0 0; color: #ff7b83; font-size: 11px; line-height: 1.6; }
+#damage-flash { position: absolute; inset: 0; pointer-events: none; opacity: 0; background: radial-gradient(transparent 35%, rgba(255,40,58,.38)); transition: opacity .12s; }
+
+@media (max-width: 640px) {
+  #hud { padding: 18px; }
+  .top-row { align-items: flex-start; }
+  .match-label { font-size: 19px; }
+  .score { font-size: 22px; }
+  .bottom-row { flex-wrap: wrap; }
+  #message { position: absolute; left: 18px; right: 18px; bottom: 80px; }
+  .controls-hint { width: 100%; font-size: 8px; }
+  .health-panel { width: 120px; }
+}
