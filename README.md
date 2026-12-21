@@ -2,6 +2,8 @@
 
 A browser-based, one-on-one arena shooter with a CPU opponent, built with Three.js.
 The level geometry and its movement / shot collision mesh are loaded from `data/arena.stl`.
+Z-up STL maps are rotated into the game's Y-up coordinate system; the player and CPU
+follow the loaded ground surface. Both fighters have 150 health.
 
 ## Play locally
 

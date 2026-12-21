@@ -11,6 +11,9 @@ const healthValue = document.querySelector("#health-value");
 const healthBar = document.querySelector("#health-bar");
 const damageFlash = document.querySelector("#damage-flash");
 const cpuStatus = document.querySelector("#cpu-status");
+const MAX_HEALTH = 150;
+const PLAYER_SPAWN = new THREE.Vector3(-10, 0, -7);
+const CPU_SPAWN = new THREE.Vector3(10, 0, 7);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x10151c);
@@ -39,18 +42,18 @@ const cpuTargets = [];
 const clock = new THREE.Clock();
 const keys = new Set();
 const player = {
-  position: new THREE.Vector3(0, 0, 11),
+  position: PLAYER_SPAWN.clone(),
   velocityY: 0,
   yaw: 0,
   pitch: 0,
-  health: 100,
+  health: MAX_HEALTH,
   score: 0,
   fireCooldown: 0,
   respawnTimer: 0
 };
 const cpu = {
-  position: new THREE.Vector3(0, 0, -10),
-  health: 100,
+  position: CPU_SPAWN.clone(),
+  health: MAX_HEALTH,
   score: 0,
   fireCooldown: 1.1,
   respawnTimer: 0,
@@ -106,6 +109,14 @@ function moveOnMap(position, displacement) {
   const distance = flat.length();
   if (distance < 0.0001) return false;
   const direction = flat.clone().normalize();
+  const groundHeight = getGroundHeight(position.x, position.z);
+  const nextX = position.x + flat.x;
+  const nextZ = position.z + flat.z;
+  const nextGroundHeight = getGroundHeight(nextX, nextZ);
+  if (nextGroundHeight === null) return false;
+  const onGround = groundHeight !== null && position.y <= groundHeight + 0.12;
+  if (onGround && nextGroundHeight - groundHeight > 0.55) return false;
+
   const rayHeight = 1.05;
   arenaRaycaster.set(
     new THREE.Vector3(position.x, position.y + rayHeight, position.z),
@@ -115,13 +126,23 @@ function moveOnMap(position, displacement) {
   const hits = arenaRaycaster.intersectObjects(collisionTargets, false);
   if (hits.length && hits[0].distance < distance + 0.42) return false;
   position.add(flat);
+  if (onGround) position.y = nextGroundHeight;
   return true;
 }
 
+function getGroundHeight(x, z) {
+  if (!arena) return 0;
+  arenaRaycaster.set(new THREE.Vector3(x, 10, z), new THREE.Vector3(0, -1, 0));
+  arenaRaycaster.far = 20;
+  const hits = arenaRaycaster.intersectObject(arena, false);
+  const ground = hits.find((hit) => hit.face?.normal.y > 0.5);
+  return ground ? ground.point.y : null;
+}
+
 function setPlayerHealth(value) {
-  player.health = THREE.MathUtils.clamp(value, 0, 100);
+  player.health = THREE.MathUtils.clamp(value, 0, MAX_HEALTH);
   healthValue.textContent = String(Math.ceil(player.health));
-  healthBar.style.width = `${player.health}%`;
+  healthBar.style.width = `${(player.health / MAX_HEALTH) * 100}%`;
   healthBar.style.background = player.health <= 30 ? "#fb6470" : "#75d6b3";
 }
 
@@ -131,16 +152,18 @@ function updateScore() {
 }
 
 function respawnPlayer() {
-  player.position.set(0, 0, 11);
+  player.position.copy(PLAYER_SPAWN);
+  player.position.y = getGroundHeight(player.position.x, player.position.z) ?? 0;
   player.velocityY = 0;
   player.respawnTimer = 0;
-  setPlayerHealth(100);
+  setPlayerHealth(MAX_HEALTH);
   showMessage("YOU'RE BACK IN — FIGHT!", 1.5);
 }
 
 function respawnCpu() {
-  cpu.position.set((Math.random() - 0.5) * 8, 0, -10);
-  cpu.health = 100;
+  cpu.position.copy(CPU_SPAWN);
+  cpu.position.y = getGroundHeight(cpu.position.x, cpu.position.z) ?? 0;
+  cpu.health = MAX_HEALTH;
   cpu.respawnTimer = 0;
   cpu.fireCooldown = 1;
   cpu.root.visible = true;
@@ -248,12 +271,23 @@ function updatePlayer(delta) {
   if (keys.has("KeyA")) direction.sub(right);
   if (direction.lengthSq()) moveOnMap(player.position, direction.normalize().multiplyScalar(delta * 6.4));
 
-  const grounded = player.position.y <= 0.001;
+  const groundHeight = getGroundHeight(player.position.x, player.position.z);
+  const grounded = groundHeight !== null
+    && player.position.y <= groundHeight + 0.02
+    && player.velocityY <= 0;
+  if (grounded) {
+    player.position.y = groundHeight;
+    player.velocityY = 0;
+  }
   if (grounded && jumpQueued) player.velocityY = 6.7;
   jumpQueued = false;
   player.velocityY -= 18 * delta;
-  player.position.y = Math.max(0, player.position.y + player.velocityY * delta);
-  if (player.position.y === 0) player.velocityY = 0;
+  player.position.y += player.velocityY * delta;
+  const landingHeight = getGroundHeight(player.position.x, player.position.z);
+  if (landingHeight !== null && player.position.y <= landingHeight) {
+    player.position.y = landingHeight;
+    player.velocityY = 0;
+  }
 
   camera.position.set(player.position.x, player.position.y + 1.62, player.position.z);
   camera.rotation.set(player.pitch, player.yaw, 0, "YXZ");
@@ -278,9 +312,10 @@ function animate() {
 }
 
 function beginMatch() {
-  player.position.set(0, 0, 11);
+  player.position.copy(PLAYER_SPAWN);
+  player.position.y = getGroundHeight(player.position.x, player.position.z) ?? 0;
   player.velocityY = 0;
-  player.health = 100;
+  player.health = MAX_HEALTH;
   player.score = 0;
   player.yaw = 0;
   player.pitch = 0;
@@ -288,7 +323,7 @@ function beginMatch() {
   cpu.score = 0;
   respawnCpu();
   updateScore();
-  setPlayerHealth(100);
+  setPlayerHealth(MAX_HEALTH);
   resultScreen.hidden = true;
   startScreen.hidden = true;
   playing = true;
@@ -334,6 +369,18 @@ document.querySelector("#restart-button").addEventListener("click", beginMatch);
 new STLLoader().load(
   new URL("./data/arena.stl", import.meta.url).href,
   (geometry) => {
+    geometry.computeBoundingBox();
+    const size = geometry.boundingBox.getSize(new THREE.Vector3());
+    if (size.z < Math.min(size.x, size.y)) {
+      geometry.rotateX(-Math.PI / 2);
+    }
+    geometry.computeBoundingBox();
+    const bounds = geometry.boundingBox;
+    geometry.translate(
+      -(bounds.min.x + bounds.max.x) / 2,
+      -bounds.min.y,
+      -(bounds.min.z + bounds.max.z) / 2
+    );
     geometry.computeVertexNormals();
     const material = new THREE.MeshStandardMaterial({
       color: 0x596b7d,
@@ -345,11 +392,10 @@ new STLLoader().load(
     arena.name = "arena-collision-mesh";
     scene.add(arena);
     collisionTargets.push(arena);
-    const grid = new THREE.GridHelper(40, 40, 0x8b9aaa, 0x3c4a59);
-    grid.position.y = 0.012;
-    scene.add(grid);
+    player.position.y = getGroundHeight(player.position.x, player.position.z) ?? 0;
+    cpu.position.y = getGroundHeight(cpu.position.x, cpu.position.z) ?? 0;
     createCpu();
-    camera.position.set(player.position.x, 1.62, player.position.z);
+    camera.position.set(player.position.x, player.position.y + 1.62, player.position.z);
     startButton.disabled = false;
     startButton.textContent = "ENTER THE ARENA";
     message.textContent = "";
