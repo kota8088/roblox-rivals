@@ -54,7 +54,8 @@ const player = {
   fireCooldown: 0,
   respawnTimer: 0,
   slideTimer: 0,
-  slideCooldown: 0
+  slideCooldown: 0,
+  slideAmount: 0
 };
 const cpu = {
   position: CPU_SPAWN.clone(),
@@ -204,6 +205,7 @@ function respawnPlayer() {
   player.velocityY = 0;
   player.respawnTimer = 0;
   player.slideTimer = 0;
+  player.slideAmount = 0;
   setPlayerHealth(MAX_HEALTH);
   showMessage("YOU'RE BACK IN — FIGHT!", 1.5);
 }
@@ -352,10 +354,17 @@ function updatePlayer(delta) {
     player.velocity.copy(direction).multiplyScalar(speed);
     player.slideTimer = 0.72;
     player.slideCooldown = 1.1;
+    showMessage("SLIDE!", 0.72);
   }
   jumpQueued = false;
   slideQueued = false;
 
+  player.slideAmount = THREE.MathUtils.damp(
+    player.slideAmount,
+    player.slideTimer > 0 ? 1 : 0,
+    14,
+    delta
+  );
   if (player.slideTimer > 0) {
     player.slideTimer = Math.max(0, player.slideTimer - delta);
     if (direction.lengthSq()) player.velocity.addScaledVector(direction.normalize(), 2.2 * delta);
@@ -381,7 +390,7 @@ function updatePlayer(delta) {
     player.velocityY = 0;
   }
 
-  const eyeHeight = player.slideTimer > 0 ? 0.9 : 1.62;
+  const eyeHeight = THREE.MathUtils.lerp(1.62, 0.9, player.slideAmount);
   camera.position.set(player.position.x, player.position.y + eyeHeight, player.position.z);
   camera.rotation.set(player.pitch, player.yaw, 0, "YXZ");
 }
@@ -411,6 +420,8 @@ function beginMatch() {
   player.velocityY = 0;
   player.slideTimer = 0;
   player.slideCooldown = 0;
+  player.slideAmount = 0;
+  slideQueued = false;
   player.health = MAX_HEALTH;
   player.score = 0;
   player.yaw = -Math.PI / 2;
@@ -441,7 +452,10 @@ window.addEventListener("keydown", (event) => {
     event.preventDefault();
     jumpQueued = true;
   }
-  if (event.code === "KeyC" && !event.repeat) slideQueued = true;
+  if ((event.code === "KeyC" || event.key.toLowerCase() === "c") && !event.repeat) {
+    event.preventDefault();
+    slideQueued = true;
+  }
 });
 window.addEventListener("keyup", (event) => keys.delete(event.code));
 window.addEventListener("blur", () => {
