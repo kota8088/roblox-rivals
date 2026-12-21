@@ -12,7 +12,7 @@ const healthBar = document.querySelector("#health-bar");
 const damageFlash = document.querySelector("#damage-flash");
 const cpuStatus = document.querySelector("#cpu-status");
 const MAX_HEALTH = 150;
-const PLAYER_RADIUS = 0.55;
+const PLAYER_RADIUS = 0.7;
 const MAX_STEP_HEIGHT = 0.55;
 const PLAYER_SPAWN = new THREE.Vector3(-12, 0, 7.5);
 const CPU_SPAWN = new THREE.Vector3(12, 0, -7.5);
@@ -39,6 +39,7 @@ scene.add(keyLight);
 
 const arenaRaycaster = new THREE.Raycaster();
 const shotRaycaster = new THREE.Raycaster();
+const cpuShotRaycaster = new THREE.Raycaster();
 const collisionTargets = [];
 const cpuTargets = [];
 const clock = new THREE.Clock();
@@ -72,11 +73,24 @@ let playing = false;
 let messageTimer = 0;
 let flashTimer = 0;
 let jumpQueued = false;
+let jumpConsumed = false;
 let slideQueued = false;
 
 function showMessage(text, seconds = 1.8) {
   message.textContent = text;
   messageTimer = seconds;
+}
+
+function getKeyCode(event) {
+  const fallback = {
+    w: "KeyW",
+    a: "KeyA",
+    s: "KeyS",
+    d: "KeyD",
+    c: "KeyC",
+    " ": "Space"
+  };
+  return event.code || fallback[event.key.toLowerCase()] || event.key;
 }
 
 Object.defineProperty(window, "test", {
@@ -223,6 +237,32 @@ function respawnCpu() {
 
 function finishMatch(won) {
   playing = false;
+  keys.clear();
+  jumpQueued = false;
+  jumpConsumed = false;
+  slideQueued = false;
+  player.position.copy(PLAYER_SPAWN);
+  player.position.y = getGroundHeight(player.position.x, player.position.z) ?? 0;
+  player.velocity.set(0, 0, 0);
+  player.velocityY = 0;
+  player.slideTimer = 0;
+  player.slideCooldown = 0;
+  player.slideAmount = 0;
+  player.respawnTimer = 0;
+  player.yaw = -Math.PI / 2;
+  player.pitch = 0;
+  setPlayerHealth(MAX_HEALTH);
+  cpu.position.copy(CPU_SPAWN);
+  cpu.position.y = getGroundHeight(cpu.position.x, cpu.position.z) ?? 0;
+  cpu.velocityY = 0;
+  cpu.health = MAX_HEALTH;
+  cpu.respawnTimer = 0;
+  cpu.fireCooldown = 1;
+  cpu.root.position.copy(cpu.position);
+  cpu.root.visible = true;
+  cpuStatus.textContent = "READY";
+  camera.position.set(player.position.x, player.position.y + 1.62, player.position.z);
+  camera.rotation.set(player.pitch, player.yaw, 0, "YXZ");
   document.exitPointerLock?.();
   document.querySelector("#result-title").textContent = won ? "VICTORY" : "DEFEAT";
   document.querySelector("#result-title").style.color = won ? "#f3a83b" : "#fb6470";
@@ -271,12 +311,49 @@ function shoot() {
 
 function cpuCanSeePlayer() {
   const origin = cpu.position.clone().add(new THREE.Vector3(0, 1.45, 0));
-  const target = player.position.clone().add(new THREE.Vector3(0, 1.4, 0));
+  const target = player.position.clone().add(new THREE.Vector3(
+    0,
+    player.slideTimer > 0 ? 0.55 : 1.4,
+    0
+  ));
   const direction = target.clone().sub(origin);
   const distance = direction.length();
   arenaRaycaster.set(origin, direction.normalize());
   arenaRaycaster.far = distance;
   return arenaRaycaster.intersectObjects(collisionTargets, false).length === 0;
+}
+
+function cpuShootPlayer() {
+  const origin = cpu.position.clone().add(new THREE.Vector3(0, 1.45, 0));
+  const targetHeight = player.slideTimer > 0 ? 0.55 : 1.0;
+  const direction = player.position.clone()
+    .add(new THREE.Vector3(0, targetHeight, 0))
+    .sub(origin)
+    .normalize();
+  direction.add(new THREE.Vector3(
+    (Math.random() - 0.5) * 0.035,
+    (Math.random() - 0.5) * 0.035,
+    (Math.random() - 0.5) * 0.035
+  )).normalize();
+  cpuShotRaycaster.set(origin, direction);
+  cpuShotRaycaster.far = 25;
+
+  const sliding = player.slideTimer > 0;
+  const hitSpheres = [
+    new THREE.Sphere(
+      player.position.clone().add(new THREE.Vector3(0, sliding ? 0.5 : 0.95, 0)),
+      sliding ? 0.42 : 0.48
+    )
+  ];
+  if (!sliding) {
+    hitSpheres.push(
+      new THREE.Sphere(player.position.clone().add(new THREE.Vector3(0, 1.65, 0)), 0.28)
+    );
+  }
+  const hitPoint = new THREE.Vector3();
+  if (hitSpheres.some((sphere) => cpuShotRaycaster.ray.intersectSphere(sphere, hitPoint))) {
+    damagePlayer(12);
+  }
 }
 
 function updateCpu(delta) {
@@ -315,7 +392,7 @@ function updateCpu(delta) {
   cpu.fireCooldown -= delta;
   if (cpu.fireCooldown <= 0 && distance < 25 && cpuCanSeePlayer()) {
     cpu.fireCooldown = 1.05 + Math.random() * 0.45;
-    if (Math.random() < 0.62) damagePlayer(12);
+    cpuShootPlayer();
   }
 }
 
@@ -343,9 +420,12 @@ function updatePlayer(delta) {
     player.position.y = groundHeight;
     player.velocityY = 0;
   }
-  if (grounded && jumpQueued) {
+  const jumpRequested = jumpQueued || (keys.has("Space") && !jumpConsumed);
+  if (grounded && jumpRequested) {
     player.velocityY = 6.7;
     player.slideTimer = 0;
+    jumpQueued = false;
+    jumpConsumed = true;
     grounded = false;
   } else if (grounded && slideQueued && player.slideCooldown <= 0) {
     if (!direction.lengthSq()) direction.set(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
@@ -356,7 +436,6 @@ function updatePlayer(delta) {
     player.slideCooldown = 1.1;
     showMessage("SLIDE!", 0.72);
   }
-  jumpQueued = false;
   slideQueued = false;
 
   player.slideAmount = THREE.MathUtils.damp(
@@ -414,6 +493,7 @@ function animate() {
 }
 
 function beginMatch() {
+  keys.clear();
   player.position.copy(PLAYER_SPAWN);
   player.position.y = getGroundHeight(player.position.x, player.position.z) ?? 0;
   player.velocity.set(0, 0, 0);
@@ -421,6 +501,8 @@ function beginMatch() {
   player.slideTimer = 0;
   player.slideCooldown = 0;
   player.slideAmount = 0;
+  jumpQueued = false;
+  jumpConsumed = false;
   slideQueued = false;
   player.health = MAX_HEALTH;
   player.score = 0;
@@ -447,20 +529,29 @@ function onResize() {
 
 window.addEventListener("resize", onResize);
 window.addEventListener("keydown", (event) => {
-  keys.add(event.code);
-  if (event.code === "Space") {
+  const code = getKeyCode(event);
+  keys.add(code);
+  if (code === "Space") {
     event.preventDefault();
     jumpQueued = true;
   }
-  if ((event.code === "KeyC" || event.key.toLowerCase() === "c") && !event.repeat) {
+  if (code === "KeyC" && !event.repeat) {
     event.preventDefault();
     slideQueued = true;
   }
-});
-window.addEventListener("keyup", (event) => keys.delete(event.code));
+}, { capture: true });
+window.addEventListener("keyup", (event) => {
+  const code = getKeyCode(event);
+  keys.delete(code);
+  if (code === "Space") {
+    jumpQueued = false;
+    jumpConsumed = false;
+  }
+}, { capture: true });
 window.addEventListener("blur", () => {
   keys.clear();
   jumpQueued = false;
+  jumpConsumed = false;
   slideQueued = false;
 });
 window.addEventListener("mousemove", (event) => {
