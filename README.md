@@ -13,9 +13,10 @@ Serve this directory over HTTP (ES modules and the STL asset do not work reliabl
 python3 -m http.server 8000
 ```
 
-Open `http://localhost:8000`, then choose **Enter the Arena**. Use WASD to move,
-Space to jump, C to slide, the mouse to aim, and click to fire. The first player
-to five eliminations wins.
+Open `http://localhost:8000`, then choose **Enter the Arena**. Use WASD to move
+(combine directions with Space to jump or C to slide), the mouse to aim, and click
+to fire. Enter `test` in the browser developer console to inspect the player's
+current coordinates. The first player to five eliminations wins.
 
 ## GitHub Pages
 

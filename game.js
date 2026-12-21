@@ -78,6 +78,20 @@ function showMessage(text, seconds = 1.8) {
   messageTimer = seconds;
 }
 
+Object.defineProperty(window, "test", {
+  configurable: true,
+  get() {
+    const position = {
+      x: Number(player.position.x.toFixed(2)),
+      y: Number(player.position.y.toFixed(2)),
+      z: Number(player.position.z.toFixed(2)),
+      sliding: player.slideTimer > 0
+    };
+    console.info("Player position:", position);
+    return position;
+  }
+});
+
 function createCpu() {
   const root = new THREE.Group();
   const bodyMaterial = new THREE.MeshStandardMaterial({ color: 0xe94f61, roughness: 0.68 });
@@ -430,6 +444,11 @@ window.addEventListener("keydown", (event) => {
   if (event.code === "KeyC" && !event.repeat) slideQueued = true;
 });
 window.addEventListener("keyup", (event) => keys.delete(event.code));
+window.addEventListener("blur", () => {
+  keys.clear();
+  jumpQueued = false;
+  slideQueued = false;
+});
 window.addEventListener("mousemove", (event) => {
   if (!playing || !document.pointerLockElement) return;
   player.yaw -= event.movementX * 0.0022;
