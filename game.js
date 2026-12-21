@@ -12,8 +12,10 @@ const healthBar = document.querySelector("#health-bar");
 const damageFlash = document.querySelector("#damage-flash");
 const cpuStatus = document.querySelector("#cpu-status");
 const MAX_HEALTH = 150;
-const PLAYER_SPAWN = new THREE.Vector3(-10, 0, -7);
-const CPU_SPAWN = new THREE.Vector3(10, 0, 7);
+const PLAYER_RADIUS = 0.55;
+const MAX_STEP_HEIGHT = 0.55;
+const PLAYER_SPAWN = new THREE.Vector3(-12, 0, 7.5);
+const CPU_SPAWN = new THREE.Vector3(12, 0, -7.5);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x10151c);
@@ -43,16 +45,20 @@ const clock = new THREE.Clock();
 const keys = new Set();
 const player = {
   position: PLAYER_SPAWN.clone(),
+  velocity: new THREE.Vector3(),
   velocityY: 0,
   yaw: 0,
   pitch: 0,
   health: MAX_HEALTH,
   score: 0,
   fireCooldown: 0,
-  respawnTimer: 0
+  respawnTimer: 0,
+  slideTimer: 0,
+  slideCooldown: 0
 };
 const cpu = {
   position: CPU_SPAWN.clone(),
+  velocityY: 0,
   health: MAX_HEALTH,
   score: 0,
   fireCooldown: 1.1,
@@ -65,6 +71,7 @@ let playing = false;
 let messageTimer = 0;
 let flashTimer = 0;
 let jumpQueued = false;
+let slideQueued = false;
 
 function showMessage(text, seconds = 1.8) {
   message.textContent = text;
@@ -103,31 +110,56 @@ function createCpu() {
   cpu.root = root;
 }
 
-function moveOnMap(position, displacement) {
-  const flat = displacement.clone();
-  flat.y = 0;
-  const distance = flat.length();
-  if (distance < 0.0001) return false;
-  const direction = flat.clone().normalize();
-  const groundHeight = getGroundHeight(position.x, position.z);
-  const nextX = position.x + flat.x;
-  const nextZ = position.z + flat.z;
-  const nextGroundHeight = getGroundHeight(nextX, nextZ);
-  if (nextGroundHeight === null) return false;
-  const onGround = groundHeight !== null && position.y <= groundHeight + 0.12;
-  if (onGround && nextGroundHeight - groundHeight > 0.55) return false;
+function moveOnMap(position, displacement, bodyHeight = 1.8) {
+  const moved = new THREE.Vector3();
+  for (const axis of ["x", "z"]) {
+    const amount = displacement[axis];
+    if (Math.abs(amount) < 0.0001) continue;
 
-  const rayHeight = 1.05;
-  arenaRaycaster.set(
-    new THREE.Vector3(position.x, position.y + rayHeight, position.z),
-    direction
+    const groundHeight = getGroundHeight(position.x, position.z);
+    const nextX = position.x + (axis === "x" ? amount : 0);
+    const nextZ = position.z + (axis === "z" ? amount : 0);
+    const nextGroundHeight = getGroundHeight(nextX, nextZ);
+    if (nextGroundHeight === null) continue;
+
+    const onGround = groundHeight !== null && position.y <= groundHeight + 0.12;
+    if (onGround && nextGroundHeight - groundHeight > MAX_STEP_HEIGHT) continue;
+    if (blockedByArena(position, axis, amount, bodyHeight)) continue;
+
+    position[axis] += amount;
+    if (onGround && nextGroundHeight >= groundHeight - MAX_STEP_HEIGHT) {
+      position.y = nextGroundHeight;
+    }
+    moved[axis] = amount;
+  }
+  return moved;
+}
+
+function blockedByArena(position, axis, amount, bodyHeight) {
+  const direction = new THREE.Vector3(
+    axis === "x" ? Math.sign(amount) : 0,
+    0,
+    axis === "z" ? Math.sign(amount) : 0
   );
-  arenaRaycaster.far = distance + 0.43;
-  const hits = arenaRaycaster.intersectObjects(collisionTargets, false);
-  if (hits.length && hits[0].distance < distance + 0.42) return false;
-  position.add(flat);
-  if (onGround) position.y = nextGroundHeight;
-  return true;
+  const side = new THREE.Vector3(-direction.z, 0, direction.x);
+  const offsets = [-PLAYER_RADIUS, 0, PLAYER_RADIUS];
+  const heights = bodyHeight < 1.2 ? [0.2, bodyHeight - 0.12] : [0.2, 0.9, bodyHeight - 0.15];
+
+  for (const offset of offsets) {
+    for (const height of heights) {
+      const origin = new THREE.Vector3(position.x, position.y + height, position.z)
+        .addScaledVector(side, offset);
+      arenaRaycaster.set(origin, direction);
+      arenaRaycaster.far = Math.abs(amount) + PLAYER_RADIUS;
+      const hits = arenaRaycaster.intersectObjects(collisionTargets, false);
+      if (hits.some((hit) => (
+        hit.distance < Math.abs(amount) + PLAYER_RADIUS
+        && hit.face
+        && Math.abs(hit.face.normal.y) < 0.65
+      ))) return true;
+    }
+  }
+  return false;
 }
 
 function getGroundHeight(x, z) {
@@ -154,8 +186,10 @@ function updateScore() {
 function respawnPlayer() {
   player.position.copy(PLAYER_SPAWN);
   player.position.y = getGroundHeight(player.position.x, player.position.z) ?? 0;
+  player.velocity.set(0, 0, 0);
   player.velocityY = 0;
   player.respawnTimer = 0;
+  player.slideTimer = 0;
   setPlayerHealth(MAX_HEALTH);
   showMessage("YOU'RE BACK IN — FIGHT!", 1.5);
 }
@@ -163,6 +197,7 @@ function respawnPlayer() {
 function respawnCpu() {
   cpu.position.copy(CPU_SPAWN);
   cpu.position.y = getGroundHeight(cpu.position.x, cpu.position.z) ?? 0;
+  cpu.velocityY = 0;
   cpu.health = MAX_HEALTH;
   cpu.respawnTimer = 0;
   cpu.fireCooldown = 1;
@@ -245,6 +280,19 @@ function updateCpu(delta) {
     moveOnMap(cpu.position, toPlayer.normalize().multiplyScalar(-delta * 1.8));
   }
 
+  const groundHeight = getGroundHeight(cpu.position.x, cpu.position.z);
+  if (groundHeight !== null && cpu.position.y <= groundHeight) {
+    cpu.position.y = groundHeight;
+    cpu.velocityY = 0;
+  } else {
+    cpu.velocityY -= 18 * delta;
+    cpu.position.y += cpu.velocityY * delta;
+    if (groundHeight !== null && cpu.position.y <= groundHeight) {
+      cpu.position.y = groundHeight;
+      cpu.velocityY = 0;
+    }
+  }
+
   cpu.root.position.copy(cpu.position);
   const aimAt = player.position.clone().add(new THREE.Vector3(0, 1.1, 0));
   cpu.root.lookAt(aimAt.x, cpu.position.y + 1.1, aimAt.z);
@@ -257,6 +305,7 @@ function updateCpu(delta) {
 
 function updatePlayer(delta) {
   player.fireCooldown = Math.max(0, player.fireCooldown - delta);
+  player.slideCooldown = Math.max(0, player.slideCooldown - delta);
   if (player.respawnTimer > 0) {
     player.respawnTimer -= delta;
     if (player.respawnTimer <= 0) respawnPlayer();
@@ -269,18 +318,47 @@ function updatePlayer(delta) {
   if (keys.has("KeyS")) direction.sub(forward);
   if (keys.has("KeyD")) direction.add(right);
   if (keys.has("KeyA")) direction.sub(right);
-  if (direction.lengthSq()) moveOnMap(player.position, direction.normalize().multiplyScalar(delta * 6.4));
 
   const groundHeight = getGroundHeight(player.position.x, player.position.z);
-  const grounded = groundHeight !== null
+  let grounded = groundHeight !== null
     && player.position.y <= groundHeight + 0.02
     && player.velocityY <= 0;
   if (grounded) {
     player.position.y = groundHeight;
     player.velocityY = 0;
   }
-  if (grounded && jumpQueued) player.velocityY = 6.7;
+  if (grounded && jumpQueued) {
+    player.velocityY = 6.7;
+    player.slideTimer = 0;
+    grounded = false;
+  } else if (grounded && slideQueued && player.slideCooldown <= 0) {
+    if (!direction.lengthSq()) direction.set(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
+    direction.normalize();
+    const speed = Math.max(player.velocity.length(), 8.2);
+    player.velocity.copy(direction).multiplyScalar(speed);
+    player.slideTimer = 0.72;
+    player.slideCooldown = 1.1;
+  }
   jumpQueued = false;
+  slideQueued = false;
+
+  if (player.slideTimer > 0) {
+    player.slideTimer = Math.max(0, player.slideTimer - delta);
+    if (direction.lengthSq()) player.velocity.addScaledVector(direction.normalize(), 2.2 * delta);
+    player.velocity.multiplyScalar(Math.exp(-1.8 * delta));
+    if (player.velocity.length() > 8.5) player.velocity.setLength(8.5);
+  } else if (direction.lengthSq()) {
+    player.velocity.addScaledVector(direction.normalize(), (grounded ? 28 : 10) * delta);
+    if (player.velocity.length() > 6.4) player.velocity.setLength(6.4);
+  } else {
+    player.velocity.multiplyScalar(Math.exp(-(grounded ? 12 : 1.5) * delta));
+  }
+
+  const bodyHeight = player.slideTimer > 0 ? 1.05 : 1.8;
+  const moved = moveOnMap(player.position, player.velocity.clone().multiplyScalar(delta), bodyHeight);
+  if (Math.abs(moved.x) < 0.0001) player.velocity.x = 0;
+  if (Math.abs(moved.z) < 0.0001) player.velocity.z = 0;
+
   player.velocityY -= 18 * delta;
   player.position.y += player.velocityY * delta;
   const landingHeight = getGroundHeight(player.position.x, player.position.z);
@@ -289,7 +367,8 @@ function updatePlayer(delta) {
     player.velocityY = 0;
   }
 
-  camera.position.set(player.position.x, player.position.y + 1.62, player.position.z);
+  const eyeHeight = player.slideTimer > 0 ? 0.9 : 1.62;
+  camera.position.set(player.position.x, player.position.y + eyeHeight, player.position.z);
   camera.rotation.set(player.pitch, player.yaw, 0, "YXZ");
 }
 
@@ -314,10 +393,13 @@ function animate() {
 function beginMatch() {
   player.position.copy(PLAYER_SPAWN);
   player.position.y = getGroundHeight(player.position.x, player.position.z) ?? 0;
+  player.velocity.set(0, 0, 0);
   player.velocityY = 0;
+  player.slideTimer = 0;
+  player.slideCooldown = 0;
   player.health = MAX_HEALTH;
   player.score = 0;
-  player.yaw = 0;
+  player.yaw = -Math.PI / 2;
   player.pitch = 0;
   player.respawnTimer = 0;
   cpu.score = 0;
@@ -345,6 +427,7 @@ window.addEventListener("keydown", (event) => {
     event.preventDefault();
     jumpQueued = true;
   }
+  if (event.code === "KeyC" && !event.repeat) slideQueued = true;
 });
 window.addEventListener("keyup", (event) => keys.delete(event.code));
 window.addEventListener("mousemove", (event) => {

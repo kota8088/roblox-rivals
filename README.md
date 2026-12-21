@@ -14,8 +14,8 @@ python3 -m http.server 8000
 ```
 
 Open `http://localhost:8000`, then choose **Enter the Arena**. Use WASD to move,
-Space to jump, the mouse to aim, and click to fire. The first player to five
-eliminations wins.
+Space to jump, C to slide, the mouse to aim, and click to fire. The first player
+to five eliminations wins.
 
 ## GitHub Pages
 
